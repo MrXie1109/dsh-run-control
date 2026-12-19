@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ausführungssteuerung",
+    "description": "Fügt links neben der Modellauswahl im Composer eine Schaltfläche „Steuerung“ hinzu, die ein Menü mit Beenden, Anhalten, Zug zurücksetzen und Schritt zurücksetzen öffnet. Beenden bricht laufende Tool-Aufrufe ab und fordert das Stoppen der Hintergrundaufgaben dieser Sitzung an. Anhalten verschiebt den aktuellen Tool-Aufruf im Vordergrund in eine Hintergrundaufgabe, die der Agent weiterhin mit job_output lesen kann. Zurücksetzen stoppt aktive Arbeit, räumt betroffene Subagenten auf und erstellt aus dem Ereignis-Präfix vor dem letzten Zug oder Schritt eine neue Sitzung, während die ursprüngliche archiviert wird. Bereits in den Arbeitsbereich geschriebene Dateien werden nicht wiederhergestellt."
+  }
+}

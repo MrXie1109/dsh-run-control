@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Contrôle d’exécution",
+    "description": "Ajoute un bouton Contrôle à gauche du sélecteur de modèle du compositeur, ouvrant un menu avec Arrêter, Suspendre, Revenir au tour et Revenir à l’étape. Arrêter interrompt les appels d’outils en cours et demande l’arrêt des tâches d’arrière-plan de la session. Suspendre déplace l’appel au premier plan vers une tâche d’arrière-plan que l’Agent peut continuer à lire avec job_output. Le retour arrête le travail actif, nettoie les sous-agents concernés et crée une nouvelle session à partir du préfixe d’événements antérieur au dernier tour ou à la dernière étape, puis archive l’originale. Les fichiers déjà écrits dans l’espace de travail ne sont pas restaurés."
+  }
+}

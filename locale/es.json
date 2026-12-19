@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Control de ejecución",
+    "description": "Añade un botón Control a la izquierda del selector de modelo del compositor que abre un menú con Terminar, Suspender, Revertir turno y Revertir paso. Terminar detiene las llamadas a herramientas en curso y pide detener las tareas en segundo plano de la sesión. Suspender mueve la llamada en primer plano a una tarea en segundo plano que el Agent puede seguir leyendo con job_output. Revertir detiene el trabajo activo, limpia los subagentes afectados y crea una sesión nueva desde el prefijo de eventos anterior al último turno o paso, archivando la original. Los archivos ya escritos en el espacio de trabajo no se restauran."
+  }
+}

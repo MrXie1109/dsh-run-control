@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { __testing } from '../index.js'
 
-const { rollbackBoundary, directCutSubagents, resultText, suspendedResult } = __testing
+const { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope } = __testing
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: 1000 + seq, data: {}, ...extra })
 const events = [
@@ -74,6 +74,20 @@ const generic = suspendedResult({ name: 'other', definition: { output: { schema:
 assert.equal(generic.isError, true)
 assert.equal(generic.error.info.code, 'RUN_CONTROL_SUSPENDED')
 assert.match(generic.content[0].text, /job_output/)
+
+// A control action covers the addressed agent plus every live descendant.
+const scopeRoot = { id: 'lead' }
+const scopeChild = { id: 'child' }
+const scopeCtx = {
+  get(key) {
+    if (key === 'subagents') return { listDescendants: async () => [
+      { kind: 'child', id: 'child' }, { kind: 'child', id: 'cold-child' }, { kind: 'diagnostic', id: 'diagnostic' },
+    ] }
+    if (key === 'agents') return { get: (id) => (id === 'child' ? scopeChild : undefined) }
+    return undefined
+  },
+}
+assert.deepEqual((await controlScope(scopeCtx, scopeRoot)).map((member) => member.id), ['lead', 'child'])
 
 // Load the browser artifact just far enough to inspect its locale dictionaries.
 const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')

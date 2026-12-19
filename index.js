@@ -71,11 +71,14 @@ function failureDetail(result) {
   return result.error.message ?? result.error.reason ?? 'tool call failed'
 }
 
-function suspendedMessage(toolName, jobId) {
+function suspendedMessage(toolName, jobId, foreignOwnerId) {
+  const access = foreignOwnerId === undefined
+    ? `Use job_list to see its status, job_output with job_id "${jobId}" to read output (wait: true blocks), and job_kill to stop it.`
+    : `This job is owned by the lead session (${foreignOwnerId}); the lead Agent can inspect it with job_list and job_output, and can stop it with job_kill.`
   return [
     `Tool call "${toolName}" was suspended by the user and continues in the background as job ${jobId}.`,
     'It is still running; its result will be recorded when it finishes.',
-    `Use job_list to see its status, job_output with job_id "${jobId}" to read output (wait: true blocks), and job_kill to stop it.`,
+    access,
   ].join(' ')
 }
 
@@ -87,7 +90,8 @@ function suspendedMessage(toolName, jobId) {
  * instructions without pretending to know a valid structured value.
  */
 function suspendedResult(entry, jobId, agent) {
-  const message = suspendedMessage(entry.name, jobId)
+  const foreignOwnerId = agent !== undefined && agent.id !== entry.sessionId ? String(agent.id) : undefined
+  const message = suspendedMessage(entry.name, jobId, foreignOwnerId)
   const schema = entry.definition?.output?.schema
   const shapes = Array.isArray(schema?.oneOf) ? schema.oneOf : [schema]
   const asCustomBash = shapes.some((shape) => shape?.properties?.status !== undefined
@@ -140,6 +144,11 @@ function suspendedResult(entry, jobId, agent) {
 function createBackgroundJob(jobs, agent, entry, controlledJobs) {
   let killRequested = false
   let killReason
+  // Subagent-owned jobs would be killed by owner cleanup as soon as the
+  // child's turn goes idle. The caller passes the lead/root Agent as `agent`,
+  // so a suspended subagent call stays alive after the child settles.
+  const owner = agent.id
+  const fromSubagent = agent.id !== entry.sessionId
   const done = entry.running.then(
     (outcome) => {
       let status = 'completed'
@@ -174,8 +183,8 @@ function createBackgroundJob(jobs, agent, entry, controlledJobs) {
 
   const id = jobs.start({
     kind: 'tool',
-    label: entry.label,
-    owner: agent.id,
+    label: fromSubagent ? `(subagent) ${entry.label}` : entry.label,
+    owner,
     toolCall: { callId: entry.callId, rootCallId: entry.rootCallId },
     run(job) {
       entry.jobHandle = job
@@ -192,7 +201,7 @@ function createBackgroundJob(jobs, agent, entry, controlledJobs) {
       }
     },
   })
-  controlledJobs.set(id, agent.id)
+  controlledJobs.set(id, owner)
   void done.then(() => controlledJobs.delete(id), () => controlledJobs.delete(id))
   return id
 }
@@ -490,9 +499,28 @@ async function rollback(ctx, agent, kind, locale, clearInboxOnCreate) {
   return { kind: 'success', text: `${base}${warningText}\n${ROLLBACK_MARKER}${childId}` }
 }
 
+/** The addressed Agent plus every live agent reachable through its subagent tree. */
+async function controlScope(ctx, agent) {
+  const rows = await listTree(ctx, agent.id)
+  const registry = ctx.get('agents')
+  const members = []
+  const seen = new Set()
+  for (const id of [agent.id, ...rows.map((row) => row.id)]) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    const live = id === agent.id ? agent : registry?.get?.(id)
+    if (live !== undefined) members.push(live)
+  }
+  return members
+}
+
 async function terminate(ctx, agent, locale, activeCalls) {
-  const entries = activeCalls.get(agent.id)
-  const calls = entries === undefined ? [] : [...entries.values()]
+  const members = await controlScope(ctx, agent)
+  const calls = []
+  for (const member of members) {
+    const entries = activeCalls.get(member.id)
+    if (entries !== undefined) calls.push(...entries.values())
+  }
   let aborted = 0
   for (const entry of calls) {
     if (!entry.controller.signal.aborted) {
@@ -502,16 +530,20 @@ async function terminate(ctx, agent, locale, activeCalls) {
   }
 
   const jobs = ctx.get('jobs')
-  const victims = []
-  try {
-    for (const view of jobs?.list?.(agent.id) ?? []) {
-      if (LIVE_JOB.has(view.status)) victims.push(view)
-    }
-  } catch { /* registry unavailable or torn down */ }
-  let killed = 0
-  for (const view of victims) {
+  const victims = new Map()
+  for (const member of members) {
     try {
-      const outcome = jobs.kill(view.id, agent.id, TERMINATE_MESSAGE)
+      for (const view of jobs?.list?.(member.id) ?? []) {
+        if (LIVE_JOB.has(view.status)) victims.set(view.id, view)
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`run control: could not list jobs for ${member.id}: ${errorMessage(error)}`)
+    }
+  }
+  let killed = 0
+  for (const view of victims.values()) {
+    try {
+      const outcome = jobs.kill(view.id, view.owner, TERMINATE_MESSAGE)
       if (outcome === 'requested') killed++
     } catch (error) {
       ctx.logger?.warn?.(`run control: could not terminate job ${view.id}: ${errorMessage(error)}`)
@@ -519,8 +551,8 @@ async function terminate(ctx, agent, locale, activeCalls) {
   }
 
   if (calls.length > 0) await Promise.race([Promise.allSettled(calls.map((entry) => entry.finishedPromise)), sleep(1200)])
-  if (victims.length > 0 && jobs !== undefined) {
-    await Promise.race([Promise.allSettled(victims.map((view) => jobs.wait(view.id, 900, agent.id).catch(() => undefined))), sleep(1200)])
+  if (victims.size > 0 && jobs !== undefined) {
+    await Promise.race([Promise.allSettled([...victims.values()].map((view) => jobs.wait(view.id, 900, view.owner).catch(() => undefined))), sleep(1200)])
   }
 
   if (aborted === 0 && killed === 0) {
@@ -540,10 +572,15 @@ async function terminate(ctx, agent, locale, activeCalls) {
 }
 
 async function suspend(ctx, agent, locale, activeCalls, controlledJobs) {
-  const map = activeCalls.get(agent.id)
-  const candidates = map === undefined
-    ? []
-    : [...map.values()].filter((entry) => entry.doneState !== 'completed' && !entry.claimed)
+  const members = await controlScope(ctx, agent)
+  const candidates = []
+  for (const member of members) {
+    const map = activeCalls.get(member.id)
+    if (map === undefined) continue
+    for (const entry of map.values()) {
+      if (entry.doneState !== 'completed' && !entry.claimed) candidates.push({ entry, owner: member })
+    }
+  }
   if (candidates.length === 0) {
     return {
       kind: 'error',
@@ -558,22 +595,27 @@ async function suspend(ctx, agent, locale, activeCalls, controlledJobs) {
     }
   }
 
+  // A subagent's Agent is disposed once it goes idle, which would kill a job
+  // it owns. Anchor every suspended call to the lead/root Agent so the job
+  // outlives the child turn and the lead can still read or stop it.
+  const jobOwner = ctx.get('subagents')?.rootOf?.(agent) ?? agent
+
   const moved = []
   const failures = []
-  for (const entry of candidates) {
+  for (const { entry, owner } of candidates) {
     if (entry.doneState === 'completed' || entry.claimed) continue
     entry.claimed = true
     let jobId
     try {
-      jobId = createBackgroundJob(jobs, agent, entry, controlledJobs)
+      jobId = createBackgroundJob(jobs, jobOwner, entry, controlledJobs)
       entry.jobId = jobId
-      entry.detach({ kind: 'detach', result: suspendedResult(entry, jobId, agent) })
+      entry.detach({ kind: 'detach', result: suspendedResult(entry, jobId, jobOwner) })
       await Promise.race([entry.finishedPromise, sleep(1500)])
       if (entry.outcome === 'detached') {
         moved.push({ jobId, name: entry.name })
       } else {
         // The original call won the race and already returned its real result.
-        try { jobs.kill(jobId, agent.id, 'suspension superseded by call completion') } catch { /* already gone */ }
+        try { jobs.kill(jobId, jobOwner.id, 'suspension superseded by call completion') } catch { /* already gone */ }
         failures.push(`${entry.name}: call finished before it could be suspended`)
       }
     } catch (error) {
@@ -737,4 +779,4 @@ export function apply(ctx) {
 }
 
 // Pure helpers, exported for the package's own regression tests.
-export const __testing = { rollbackBoundary, directCutSubagents, resultText, suspendedResult }
+export const __testing = { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope }

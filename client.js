@@ -12,9 +12,9 @@ window.__ModuleLoader__.load({
       menuTitle: '运行控制',
       menuAria: '运行控制菜单',
       'terminate.label': '终止',
-      'terminate.desc': '中止正在进行的工具调用和本会话的后台任务。',
+      'terminate.desc': '中止当前会话及其子代理树中正在进行的工具调用和后台任务。',
       'suspend.label': '挂起',
-      'suspend.desc': '把当前前台工具调用转入后台继续运行，Agent 仍可用 job_output 跟进。',
+      'suspend.desc': '把当前会话或子代理的前台工具调用转入后台继续运行，Agent 仍可用 job_output 跟进。',
       'rollback-turn.label': '回退本轮',
       'rollback-turn.desc': '撤销最近一轮的对话、工具结果与子代理工作。',
       'rollback-step.label': '回退本步',
@@ -39,9 +39,9 @@ window.__ModuleLoader__.load({
       menuTitle: 'Run control',
       menuAria: 'Run control menu',
       'terminate.label': 'Terminate',
-      'terminate.desc': 'Stop running tool calls and this session’s background tasks.',
+      'terminate.desc': 'Stop running tool calls and background tasks in this session and its subagent tree.',
       'suspend.label': 'Suspend',
-      'suspend.desc': 'Move the current foreground tool call to the background; the Agent can keep reading it with job_output.',
+      'suspend.desc': 'Move a foreground tool call from this session or a subagent to the background; the Agent can keep reading it with job_output.',
       'rollback-turn.label': 'Roll back turn',
       'rollback-turn.desc': 'Undo the latest turn’s conversation, tool results, and subagent work.',
       'rollback-step.label': 'Roll back step',
@@ -271,6 +271,10 @@ window.__ModuleLoader__.load({
 .dsh-run-control-btn[data-variant="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-alias-label-primary)); }
 .dsh-run-control-btn:disabled { opacity: 0.55; cursor: default; }
 .dsh-run-control-busy { padding: 2px 8px 5px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.dsh-run-control-readonly { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin: 0 24px 20px; min-height: 54px; padding: 10px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+.dsh-run-control-readonly-copy { display: flex; flex: 1 1 210px; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 8px; min-width: 0; text-align: center; }
+.dsh-run-control-readonly-copy strong { color: var(--dsw-alias-label-primary); font-weight: 510; }
+.dsh-run-control-readonly .dsh-run-control-root { flex: 0 0 auto; }
 @media (max-width: 480px) { .dsh-run-control-label { display: none; } }
 `
 
@@ -595,6 +599,55 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The built-in one-shot/unknown subagent composer is read-only, so the
+     * normal composer toolbar (and conversation.input.right) never mounts.
+     * This later chain candidate takes over that same composer seat and keeps
+     * the read-only explanation while adding the run-control button beside it.
+     * Continuable children and ordinary sessions still get the normal composer.
+     */
+    function selectReadOnlySubagent(owner) {
+      const subagent = owner?.session?.subagent
+      if (subagent === undefined || subagent === null) return null
+      if (subagent.address?.mode === 'one-shot') return { reason: 'one-shot' }
+      if (subagent.address?.mode === 'unknown') return { reason: 'unknown' }
+      return null
+    }
+
+    function readOnlySubagentCopy(ctx, reason) {
+      const oneShot = reason === 'one-shot'
+      const titleKey = oneShot ? 'readonly.oneShot.title' : 'readonly.title'
+      const bodyKey = oneShot ? 'readonly.oneShot.body' : 'readonly.unknown.body'
+      try {
+        const tSubagent = ctx.locale.bind('subagent')
+        const title = tSubagent(titleKey)
+        const body = tSubagent(bodyKey)
+        if (title !== titleKey && body !== bodyKey) return { title, body }
+      } catch { /* the subagent UI may not be composed in a minimal profile */ }
+      return oneShot
+        ? { title: 'One-shot subagent record', body: 'One-shot tasks do not accept follow-ups; review the full execution record here.' }
+        : { title: 'This subagent is read-only for now', body: 'Read the child session to determine whether it can be continued.' }
+    }
+
+    function ReadOnlyRunControlComposer(props) {
+      const ctx = props.runControlContext
+      const reason = props.matched?.reason === 'one-shot' ? 'one-shot' : 'unknown'
+      const copy = readOnlySubagentCopy(ctx, reason)
+      return h('div', { className: 'dsh-run-control-readonly', 'data-run-control-readonly': '' },
+        h('div', { className: 'dsh-run-control-readonly-copy', role: 'status' },
+          h('strong', null, copy.title),
+          h('span', null, copy.body),
+        ),
+        h(RunControl, props),
+      )
+    }
+
+    function makeReadOnlyView(ctx) {
+      return function ReadOnlyRunControlView(props) {
+        return h(ReadOnlyRunControlComposer, { ...props, runControlContext: ctx })
+      }
+    }
+
     return {
       inject: ['slots', 'remote', 'remote.commands', 'locale', 'uiWorkspace'],
       // Exposed for the package's dictionary-parity regression test; the slot loader ignores extra fields.
@@ -607,6 +660,15 @@ window.__ModuleLoader__.load({
           order: 10,
           locale: NS,
         }, makeView(ctx))), 'dsh-run-control: composer button')
+        ctx.effect(() => ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+          name: 'conversation.composer',
+          // Priority is ascending here: -20 is tried before the built-in
+          // read-only subagent elector at -10, while still declining every
+          // continuable child and ordinary Session.
+          priority: -20,
+          locale: NS,
+          select: selectReadOnlySubagent,
+        }, makeReadOnlyView(ctx))), 'dsh-run-control: read-only subagent composer')
       },
     }
   },

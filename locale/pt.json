@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Controle de execução",
-    "description": "Adiciona um botão Controle à esquerda do seletor de modelo do compositor, abrindo um menu com Encerrar, Suspender, Reverter turno e Reverter etapa. Encerrar interrompe chamadas de ferramenta em andamento e solicita a parada das tarefas em segundo plano da sessão. Suspender move a chamada em primeiro plano para uma tarefa em segundo plano que o Agent pode continuar lendo com job_output. Reverter interrompe o trabalho ativo, limpa os subagentes afetados e cria uma nova sessão a partir do prefixo de eventos anterior ao último turno ou etapa, arquivando a original. Arquivos já gravados no espaço de trabalho não são restaurados."
+    "description": "Adiciona um botão Controle à esquerda do seletor de modelo do compositor, abrindo um menu com Encerrar, Suspender, Reverter turno e Reverter etapa. Encerrar interrompe chamadas de ferramenta em andamento da sessão e de sua árvore de subagentes, sem afetar as tarefas em segundo plano. Suspender move a chamada em primeiro plano para uma tarefa em segundo plano que o Agent pode continuar lendo com job_output. Reverter interrompe o trabalho ativo, limpa os subagentes afetados e cria uma nova sessão a partir do prefixo de eventos anterior ao último turno ou etapa, arquivando a original. Arquivos já gravados no espaço de trabalho não são restaurados."
   }
 }

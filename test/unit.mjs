@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { __testing } from '../index.js'
 
-const { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope } = __testing
+const { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope, terminate } = __testing
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: 1000 + seq, data: {}, ...extra })
 const events = [
@@ -88,6 +88,32 @@ const scopeCtx = {
   },
 }
 assert.deepEqual((await controlScope(scopeCtx, scopeRoot)).map((member) => member.id), ['lead', 'child'])
+
+// Terminate aborts active tool calls only; it must not kill background jobs.
+let killRequested = false
+const abortController = {
+  signal: { aborted: false, reason: undefined },
+  abort(reason) { this.signal.aborted = true; this.signal.reason = reason },
+}
+const terminateEntry = { controller: abortController, finishedPromise: Promise.resolve() }
+const terminateCtx = {
+  get(key) {
+    if (key === 'jobs') return {
+      list: () => [{ id: 'tool-keep-running', status: 'running', owner: 'lead' }],
+      kill: () => { killRequested = true; return 'requested' },
+    }
+    return undefined
+  },
+}
+const terminateCalls = new Map([['lead', new Map([['call-1', terminateEntry]])]])
+const terminated = await terminate(terminateCtx, { id: 'lead' }, 'en', terminateCalls)
+assert.equal(terminated.kind, 'success')
+assert.equal(abortController.signal.aborted, true)
+assert.equal(killRequested, false)
+assert.match(terminated.text, /Background tasks are left running/)
+const noCallTerminate = await terminate(terminateCtx, { id: 'lead' }, 'en', new Map())
+assert.equal(noCallTerminate.kind, 'error')
+assert.equal(killRequested, false)
 
 // Load the browser artifact just far enough to inspect its locale dictionaries.
 const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')

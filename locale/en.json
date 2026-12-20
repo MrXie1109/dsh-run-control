@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Run control",
-    "description": "Adds a Control button just left of the composer model selector, opening a second-level menu with Terminate, Suspend, Roll back turn, and Roll back step. Terminate aborts running tool calls and asks this session’s background tasks to stop. Suspend moves the current foreground tool call into a background job that the Agent can keep reading with job_output. Rollback stops active work, cleans up affected subagents, and starts a new session from the event prefix before the latest turn or step while archiving the original. Workspace files already written are not restored."
+    "description": "Adds a Control button just left of the composer model selector, opening a second-level menu with Terminate, Suspend, Roll back turn, and Roll back step. Terminate aborts running tool calls in this session and its subagent tree without touching background tasks. Suspend moves the current foreground tool call into a background job that the Agent can keep reading with job_output. Rollback stops active work, cleans up affected subagents, and starts a new session from the event prefix before the latest turn or step while archiving the original. Workspace files already written are not restored."
   }
 }

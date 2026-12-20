@@ -529,44 +529,20 @@ async function terminate(ctx, agent, locale, activeCalls) {
     }
   }
 
-  const jobs = ctx.get('jobs')
-  const victims = new Map()
-  for (const member of members) {
-    try {
-      for (const view of jobs?.list?.(member.id) ?? []) {
-        if (LIVE_JOB.has(view.status)) victims.set(view.id, view)
-      }
-    } catch (error) {
-      ctx.logger?.warn?.(`run control: could not list jobs for ${member.id}: ${errorMessage(error)}`)
-    }
-  }
-  let killed = 0
-  for (const view of victims.values()) {
-    try {
-      const outcome = jobs.kill(view.id, view.owner, TERMINATE_MESSAGE)
-      if (outcome === 'requested') killed++
-    } catch (error) {
-      ctx.logger?.warn?.(`run control: could not terminate job ${view.id}: ${errorMessage(error)}`)
-    }
-  }
-
   if (calls.length > 0) await Promise.race([Promise.allSettled(calls.map((entry) => entry.finishedPromise)), sleep(1200)])
-  if (victims.size > 0 && jobs !== undefined) {
-    await Promise.race([Promise.allSettled([...victims.values()].map((view) => jobs.wait(view.id, 900, view.owner).catch(() => undefined))), sleep(1200)])
-  }
 
-  if (aborted === 0 && killed === 0) {
+  if (aborted === 0) {
     return {
       kind: 'error',
-      text: text(locale, '当前没有可终止的工具调用或后台任务。', 'No running tool call or background task to terminate.'),
+      text: text(locale, '当前没有可终止的工具调用。后台任务不受影响。', 'No running tool call to terminate. Background tasks are left untouched.'),
     }
   }
   return {
     kind: 'success',
     text: text(
       locale,
-      `已请求终止 ${aborted} 个正在运行的工具调用和 ${killed} 个后台任务。`,
-      `Requested termination of ${aborted} running tool call(s) and ${killed} background task(s).`,
+      `已请求终止 ${aborted} 个正在运行的工具调用。后台任务保持运行。`,
+      `Requested termination of ${aborted} running tool call(s). Background tasks are left running.`,
     ),
   }
 }
@@ -779,4 +755,4 @@ export function apply(ctx) {
 }
 
 // Pure helpers, exported for the package's own regression tests.
-export const __testing = { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope }
+export const __testing = { rollbackBoundary, directCutSubagents, resultText, suspendedResult, controlScope, terminate }
